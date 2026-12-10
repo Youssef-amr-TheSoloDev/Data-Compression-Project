@@ -1,23 +1,14 @@
 """
-Problem 2: Quadtree Image and Video Compression
-================================================
+Problem 2: Quadtree Image Compression
+======================================
 University Data Compression Project Coursework.
 
-Lossy Quadtree compression for grayscale images (with an optional video
-extension), implemented strictly according to the provided SRS.
+Lossy Quadtree compression for grayscale images, implemented strictly
+according to the provided SRS.
 
 Permitted libraries only: NumPy, OpenCV (cv2) / imageio / Pillow (read/resize),
 matplotlib.  No ready-made compression libraries (cv2.imencode, zlib, pickle,
 np.save) are used.
-
-Design notes (required to make decode_image(path) work standalone):
-  * The SRS requires decode_image(path) to return the *original* dimensions,
-    but its signature carries no shape information.  A tiny header (original
-    height + width, 32 bits each) is therefore prepended to every encoded
-    image bitstream; decode_image reads it, reconstructs the tiles, stitches
-    them, and crops back to the original size.
-  * For video, a frame count (32 bits) is prepended so decode_video knows how
-    many frames to decode and can ignore final byte padding.
 """
 
 import os
@@ -216,263 +207,9 @@ def decode_image(path):
     recon = padded[:h, :w].astype(np.uint8)
     return recon
 
-
-
 # ===========================================================================
-# 5. VIDEO EXTENSION (Signed Exp-Golomb Order 0)
+# 5. DATASET (self-contained synthetic grayscale "photos")
 # ===========================================================================
-def signed_to_ugolomb(d):
-    """Map a signed integer to its unsigned Exp-Golomb symbol:
-    0->0, -1->1, 1->2, -2->3, 2->4 ..."""
-    if d == 0:
-        return 0
-    if d > 0:
-        return 2 * d
-    return 2 * (-d) - 1
-
-
-def ugolomb_to_signed(u):
-    """Inverse of signed_to_ugolomb."""
-    if u == 0:
-        return 0
-    if u % 2 == 0:
-        return u // 2
-    return -(u + 1) // 2
-
-
-def encode_eg0(u):
-    """Exp-Golomb order 0 code for a non-negative integer u.
-
-    Code = unary prefix of k zeros + '1', then k bits of
-    (u + 1 - 2**k), where k = floor(log2(u + 1)).
-    """
-    n = u + 1
-    k = n.bit_length() - 1          # floor(log2(n))
-    b = n - (1 << k)
-    code = "0" * k + "1"
-    if k > 0:
-        code += format(b, "0{}b".format(k))
-    return code
-
-
-def decode_eg0(bits, pos):
-    """Decode one Exp-Golomb order 0 symbol starting at ``pos``.
-
-    Returns (u, next_position).
-    """
-    k = 0
-    while bits[pos] == "0":
-        k += 1
-        pos += 1
-    pos += 1                        # consume the terminating '1'
-    b = int(bits[pos:pos + k], 2) if k > 0 else 0
-    pos += k
-    u = (1 << k) - 1 + b
-    return u, pos
-
-
-def encode_block_video(block, threshold):
-    """Quadtree-encode a difference-map block.  Internal nodes are identical
-    to the image case; a leaf emits '0' + Exp-Golomb(order 0) code of the
-    signed (rounded) average difference."""
-    h, w = block.shape
-    mn = int(block.min())
-    mx = int(block.max())
-    if h == 1 or (mx - mn) <= threshold:
-        val = round_half_up(block.mean())   # signed average difference
-        u = signed_to_ugolomb(val)
-        return "0" + encode_eg0(u)
-    half = h // 2
-    tl = block[:half, :half]
-    tr = block[:half, half:]
-    bl = block[half:, :half]
-    br = block[half:, half:]
-    return ("1"
-            + encode_block_video(tl, threshold)
-            + encode_block_video(tr, threshold)
-            + encode_block_video(bl, threshold)
-            + encode_block_video(br, threshold))
-
-
-def decode_block_video(bits, pos, size):
-    """Decode a difference-map block.  Leaf values are Exp-Golomb decoded and
-    mapped back to signed integers.  Returns (int16 block, next_position)."""
-    flag = bits[pos]
-    pos += 1
-    if flag == "0":
-        u, pos = decode_eg0(bits, pos)
-        val = ugolomb_to_signed(u)
-        block = np.full((size, size), val, dtype=np.int16)
-        return block, pos
-    half = size // 2
-    tl, pos = decode_block_video(bits, pos, half)
-    tr, pos = decode_block_video(bits, pos, half)
-    bl, pos = decode_block_video(bits, pos, half)
-    br, pos = decode_block_video(bits, pos, half)
-    top = np.hstack((tl, tr))
-    bottom = np.hstack((bl, br))
-    return np.vstack((top, bottom)), pos
-
-
-def _tile_bits_video(padded, setting):
-    """Concatenate encode_block_video bitstrings for every tile (no header)."""
-    parts = []
-    ph, pw = padded.shape
-    for i in range(0, ph, TILE):
-        for j in range(0, pw, TILE):
-            parts.append(encode_block_video(padded[i:i + TILE, j:j + TILE],
-                                            setting))
-    return "".join(parts)
-
-
-
-
-
-def _decode_frame_at(bits, pos, intra):
-    """Decode one frame starting at bit index ``pos`` (positioned at the
-    frame's height field).
-
-    Returns (h, w, decoded_array, next_position).  Intra frames yield a
-    uint8 reconstructed frame; inter frames yield an int16 reconstructed
-    difference map (to be added to the previous reconstructed frame).
-    """
-    h = int(bits[pos:pos + 32], 2); pos += 32
-    w = int(bits[pos:pos + 32], 2); pos += 32
-    ph = ((h + TILE - 1) // TILE) * TILE
-    pw = ((w + TILE - 1) // TILE) * TILE
-    nth = ph // TILE
-    ntw = pw // TILE
-
-    rows = []
-    for i in range(nth):
-        row_tiles = []
-        for j in range(ntw):
-            if intra:
-                tile, pos = decode_block(bits, pos, TILE)
-            else:
-                tile, pos = decode_block_video(bits, pos, TILE)
-            row_tiles.append(tile)
-        rows.append(np.hstack(row_tiles))
-    padded = np.vstack(rows)
-    return h, w, padded, pos
-
-
-def encode_video(frames, path, setting):
-    """Encode a list of grayscale frames (2D uint8 arrays).
-
-    Frame 0 is coded intra (image style).  Every later frame codes the
-    difference vs. the *reconstructed* previous frame with the quadtree and
-    signed Exp-Golomb leaf values.  All bits are written to ``path``.
-    """
-    frames = [np.asarray(f, dtype=np.uint8) for f in frames]
-    nframes = len(frames)
-    bits = format(nframes, "032b")
-    pos = 32
-    prev_recon = None
-    for idx, f in enumerate(frames):
-        h, w = f.shape
-        bits += format(h, "032b") + format(w, "032b")
-        # ``pos`` still marks the start of this frame's header in ``bits``;
-        # _decode_frame_at reads the header itself and returns the cursor
-        # positioned just past this frame's tile data.
-        intra = (idx == 0)
-        if intra:
-            padded = pad_image(f, TILE)
-            bits += _tile_bits_image(padded, setting)
-        else:
-            ph = ((h + TILE - 1) // TILE) * TILE
-            pw = ((w + TILE - 1) // TILE) * TILE
-            diff = f.astype(np.int16) - prev_recon.astype(np.int16)
-            padded_diff = np.pad(diff, ((0, ph - h), (0, pw - w)), mode="edge")
-            bits += _tile_bits_video(padded_diff, setting)
-        # Reconstruct this frame from the bits just appended so the next
-        # inter frame is predicted from the *reconstructed* reference.
-        _, _, decoded, pos = _decode_frame_at(bits, pos, intra)
-        if intra:
-            prev_recon = decoded[:h, :w].astype(np.uint8)
-        else:
-            prev_recon = np.clip(
-                prev_recon.astype(np.int16) + decoded[:h, :w].astype(np.int16),
-                0, 255).astype(np.uint8)
-    write_bits(bits, path)
-
-
-def decode_video(path):
-    """Decode a quadtree/video bitstream into a list of reconstructed frames.
-
-    Frame 0 is decoded as an image.  Subsequent frames decode the quadtree
-    structure, Exp-Golomb leaf values, rebuild the difference map, add it to
-    the reconstructed previous frame, clip to 0-255.
-    """
-    bits = read_bits(path)
-    pos = 0
-    nframes = int(bits[pos:pos + 32], 2); pos += 32
-    frames = []
-    prev_recon = None
-    for idx in range(nframes):
-        intra = (idx == 0)
-        h, w, decoded, pos = _decode_frame_at(bits, pos, intra)
-        if intra:
-            recon = decoded[:h, :w].astype(np.uint8)
-        else:
-            recon = np.clip(
-                prev_recon.astype(np.int16) + decoded[:h, :w].astype(np.int16),
-                0, 255).astype(np.uint8)
-        frames.append(recon)
-        prev_recon = recon
-    return frames
-
-
-
-# ===========================================================================
-# 6. DATASET (self-contained synthetic grayscale "photos")
-# ===========================================================================
-def _make_synthetic(h, w, kind, rng):
-    """Generate one deterministic synthetic grayscale image (uint8)."""
-    if kind == "gradient":
-        g = np.tile(np.linspace(0, 255, w, dtype=np.float32), (h, 1))
-        return np.clip(g, 0, 255).astype(np.uint8)
-    if kind == "noise":
-        return rng.integers(0, 256, size=(h, w), dtype=np.uint8)
-    if kind == "checker":
-        t = 16
-        yy, xx = np.indices((h, w))
-        return (((xx // t + yy // t) % 2) * 255).astype(np.uint8)
-    if kind == "shapes":
-        img = np.zeros((h, w), dtype=np.float32)
-        cx = rng.integers(w // 4, 3 * w // 4, size=6)
-        cy = rng.integers(h // 4, 3 * h // 4, size=6)
-        rad = rng.integers(15, 50, size=6)
-        val = rng.integers(30, 220, size=6)
-        yy, xx = np.indices((h, w))
-        for i in range(6):
-            mask = (xx - cx[i]) ** 2 + (yy - cy[i]) ** 2 <= rad[i] ** 2
-            img[mask] = val[i]
-        img = cv2.GaussianBlur(img, (0, 0), 8)
-        return np.clip(img, 0, 255).astype(np.uint8)
-    if kind == "edges":
-        yy, xx = np.indices((h, w))
-        img = 128 + 100 * np.sin(xx / 8.0) + 60 * np.cos(yy / 6.0)
-        return np.clip(img, 0, 255).astype(np.uint8)
-    if kind == "piecewise":
-        img = np.zeros((h, w), dtype=np.uint8)
-        img[0:h // 3, :] = 60
-        img[h // 3:2 * h // 3, :] = 150
-        img[2 * h // 3:, :] = 220
-        img[:, 0:w // 3] = np.clip(img[:, 0:w // 3].astype(int) + 20, 0, 255)
-        return img
-    if kind == "radial":
-        yy, xx = np.indices((h, w))
-        cy, cx = h / 2.0, w / 2.0
-        d = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
-        img = 255 * (1.0 - d / d.max())
-        return np.clip(img, 0, 255).astype(np.uint8)
-    # "mixed"
-    base = (np.tile(np.linspace(0, 255, w, dtype=np.float32), (h, 1)) * 0.5)
-    noise = rng.integers(0, 40, size=(h, w)).astype(np.float32)
-    return np.clip(base + noise, 0, 255).astype(np.uint8)
-
-
 def build_dataset():
     """Return the sorted list of image files already present in DATASET_DIR.
 
@@ -515,7 +252,7 @@ def load_dataset():
 
 
 # ===========================================================================
-# 7. METRICS, EVALUATION & UNIFORM-QUANTIZER BASELINE
+# 6. METRICS, EVALUATION & UNIFORM-QUANTIZER BASELINE
 # ===========================================================================
 def compute_rmse(original, recon):
     """Root Mean Square Error over all pixels."""
@@ -621,7 +358,7 @@ def run_baseline(images):
 
 
 # ===========================================================================
-# 8. VISUALIZATION (rate-distortion plot + quadtree block outlines)
+# 7. VISUALIZATION (rate-distortion plot + quadtree block outlines)
 # ===========================================================================
 def get_leaf_blocks(block, threshold, y=0, x=0):
     """Recursively collect quadtree leaf blocks as (y, x, size, value)."""
@@ -708,7 +445,7 @@ def plot_outlines(images, thresholds, out_dir):
 
 
 # ===========================================================================
-# 9. MAIN
+# 8. MAIN
 # ===========================================================================
 def main():
     print("=" * 64)
