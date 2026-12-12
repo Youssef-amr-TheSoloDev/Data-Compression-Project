@@ -24,6 +24,7 @@ Adaptively splits image blocks into quadtrees based on local pixel variance: **l
   - [Table of Contents](#table-of-contents)
   - [Features](#features)
   - [Visual Examples](#visual-examples)
+  - [Rate–Distortion Curve](#rate-distortion-curve)
   - [Getting Started](#getting-started)
     - [Prerequisites](#prerequisites)
     - [Installation](#installation)
@@ -110,6 +111,31 @@ See the full pipeline — **original → compressed layers → quadtree outlines
 </table>
 
 > Tip: Run `python quadtree_compression.py` to regenerate all reconstructions and outlines locally.
+
+## Rate–Distortion Curve
+
+The rate–distortion plot places compression ratio (CR) on the x-axis and RMSE on the y-axis:
+
+- **Quadtree (red):** as the threshold grows, fewer splits occur, files shrink (CR rises) and distortion grows (RMSE rises).
+- **Uniform Quantizer baseline (blue):** a smooth trade-off controlled by bit-depth.
+
+<table align="center">
+  <tr>
+    <td align="center">
+      <img src="output/plots/rate_distortion.png" alt="Rate–Distortion Curve" width="700"/>
+    </td>
+  </tr>
+</table>
+
+Each **red dot** marks one threshold setting on the curve, annotated with its `T` value:
+
+- **T = 0** — near-lossless, CR ≈ 0.92, RMSE ≈ 0.00
+- **T = 8** — CR ≈ 2.31, RMSE ≈ 1.36
+- **T = 16** — CR ≈ 3.31, RMSE ≈ 2.56
+- **T = 32** — CR ≈ 5.40, RMSE ≈ 4.91
+- **T = 64** — high compression, CR ≈ 11.67, RMSE ≈ 9.28
+
+Moving right along the curve = more compression, more distortion.
 
 ---
 
