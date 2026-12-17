@@ -330,7 +330,7 @@ SOFTWARE.
 ## Acknowledgments
 
 - **Dataset:** 22 grayscale photographs sourced from [Unsplash](https://unsplash.com) (photographers credited in `dataset/photos/` filenames).
-- **Course:** University Data Compression Project — Team 1, Problem 2.
+- **Course:** University Data Compression Project — Team 53, Problem 2.
 
 <p align="center">
   <b>Quadtree Image Compression</b> • Built for Data Compression coursework
