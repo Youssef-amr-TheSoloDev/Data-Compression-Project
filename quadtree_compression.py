@@ -1,16 +1,3 @@
-"""
-Problem 2: Quadtree Image Compression
-======================================
-University Data Compression Project Coursework.
-
-Lossy Quadtree compression for grayscale images, implemented strictly
-according to the provided SRS.
-
-Permitted libraries only: NumPy, OpenCV (cv2) / imageio / Pillow (read/resize),
-matplotlib.  No ready-made compression libraries (cv2.imencode, zlib, pickle,
-np.save) are used.
-"""
-
 import os
 import math
 
@@ -22,9 +9,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 # ===========================================================================
-# 2. GLOBAL CONFIGURATION  (exact names/values required by the SRS)
+# 2. GLOBAL CONFIGURATION
 # ===========================================================================
-TEAM = 1              # [Insert Team Number]
+TEAM = 53             # [مضغوط بالبستشيو]
 PROBLEM = 2
 DATA = "photos"       # "photos" or "videos"
 SETTINGS = [0, 8, 16, 32, 64]   # quadtree threshold values
